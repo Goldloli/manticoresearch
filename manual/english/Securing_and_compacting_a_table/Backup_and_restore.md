@@ -365,7 +365,7 @@ Manticore config
 
 ## Backup and restore with mysqldump
 
-Manticore supports `mysqldump` utility from MySQL up to 26.10 and `mariadb-dump` utility from MariaDB up to 13.1 (see the locking limitation below).
+Manticore supports `mysqldump` utility from MySQL up to 26.10 and `mariadb-dump` utility from MariaDB up to 13.1.
 
 <!-- example mysqldump_backup -->
 
@@ -403,9 +403,9 @@ Use the `cluster` user and the `-t` flag to enable replication mode. See the det
 
 To apply changed full-text settings to existing documents, see [Reindexing existing documents after changing FT settings](../Updating_table_schema_and_settings.md#Reindexing-existing-documents-after-changing-FT-settings).
 
-When piping a dump directly into `mysql` to reindex the same table, `--skip-lock-tables` is required. For older supported clients, it is normally not required when exporting to a file and replaying it after `mysqldump` exits.
+When piping a dump directly into `mysql` to reindex the same table, `--skip-lock-tables` is required. It is normally not required when exporting to a file and replaying it after `mysqldump` exits.
 
-MariaDB 13.1 sends `LOCK TABLES ... READ LOCAL`, which is not supported by this release of Manticore. Use `mariadb-dump --skip-lock-tables -h0 -P9306 manticore > manticore_backup.sql` even when exporting to a file. Without table locks, make sure the tables are not changed while the dump is running.
+MariaDB 13.1 sends `LOCK TABLES ... READ LOCAL`. If an older Manticore version rejects this syntax, use `mariadb-dump --skip-lock-tables -h0 -P9306 manticore > manticore_backup.sql` even when exporting to a file. Without table locks, make sure the tables are not changed while the dump is running.
 
 <!-- example mysqldump_restore -->
 ### Restore
