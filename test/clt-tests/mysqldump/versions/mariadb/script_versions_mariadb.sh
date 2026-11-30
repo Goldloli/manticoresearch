@@ -71,6 +71,13 @@ echo ""
 # MariaDB versions
 versions=("mariadb:10.5" "mariadb:10.6" "mariadb:10.7" "mariadb:10.8" "mariadb:10.9" "mariadb:10.10" "mariadb:10.11" "mariadb:11.0" "mariadb:11.1" "mariadb:11.2" "mariadb:11.3-rc" "mariadb:11.4" "mariadb:11.5" "mariadb:11.6" "mariadb:11.7" "mariadb:11.8" "mariadb:12.0" "mariadb:12.1" "mariadb:12.2" "mariadb:12.3" "mariadb:13.0" "mariadb:13.1" "mariadb:latest")
 
+# Compare the full restored contents, not only the first 20 rows printed in the CLT.
+expected_data=$(docker exec manticore mysql -h0 -P9306 -N -B -e "SELECT * FROM t ORDER BY id ASC LIMIT 100;")
+if [[ $(printf '%s\n' "$expected_data" | wc -l) -ne 27 ]]; then
+    echo "Error: expected 27 original records" >&2
+    exit 1
+fi
+
 # Going through all the versions
 for version in "${versions[@]}"; do
     db_type="mariadb"
@@ -83,30 +90,30 @@ for version in "${versions[@]}"; do
     docker run --rm -d --network=test_network --platform linux/amd64 --name db-test -e MYSQL_ROOT_PASSWORD=my-secret-pw $version bash -c "tail -f /dev/null" > /dev/null
     sleep 5
 
-    # Executing dump
-    # MariaDB 13.1 sends READ LOCAL instead of READ with a versioned SQL comment.
-    # On releases that reject this syntax, retry only for this specific error.
+    # MariaDB 13.1 emits unwrapped MariaDB-specific SET and ALTER ... KEYS
+    # statements in the dump unless a compatibility mode is selected.
     dump_args=(--skip-ssl-verify-server-cert --skip-no-autocommit -hmanticore -P9306)
     if [[ "$version" == "mariadb:13.1" || "$version" == "mariadb:latest" ]]; then
-        if docker exec db-test "$dump_command" "${dump_args[@]}" manticore t > dump.sql 2> dump.err; then
-            grep -E -v "Warning: column statistics|Warning: version string returned by server is incorrect." dump.err >&2 || true
-            echo "Default dump succeeded"
-        elif grep -Fq 'Got error: 1064:' dump.err && grep -Fq 'LOCK TABLES `t` READ LOCAL' dump.err && grep -Fq 'when doing LOCK TABLES' dump.err; then
-            echo "Default dump rejected READ LOCAL; retrying with --skip-lock-tables"
-            docker exec db-test "$dump_command" "${dump_args[@]}" --skip-lock-tables manticore t > dump.sql 2> >(grep -E -v "Warning: column statistics|Warning: version string returned by server is incorrect." >&2)
-        else
-            cat dump.err >&2
-            exit 1
-        fi
-        rm -f dump.err
-    else
-        docker exec db-test "$dump_command" "${dump_args[@]}" manticore t > dump.sql 2> >(grep -E -v "Warning: column statistics|Warning: version string returned by server is incorrect." >&2)
+        dump_args+=(--compatible=no_key_options)
+    fi
+
+    # Do not bypass READ LOCAL or SQL_NO_CACHE: these must work on the server under test.
+    docker exec db-test "$dump_command" "${dump_args[@]}" manticore t > dump.sql 2> >(grep -E -v "Warning: column statistics|Warning: version string returned by server is incorrect." >&2)
+    if [[ ! -s dump.sql ]]; then
+        echo "Error: dump.sql is empty for $version" >&2
+        exit 1
     fi
     docker exec manticore mysql -h0 -P9306 -e "DROP TABLE t;"
 
     # Restore dump
     docker exec -i db-test $db_type --skip-ssl-verify-server-cert -hmanticore -P9306 manticore < dump.sql
     restore_status=$?
+    restored_data=$(docker exec manticore mysql -h0 -P9306 -N -B -e "SELECT * FROM t ORDER BY id ASC LIMIT 100;")
+    if [[ "$restored_data" != "$expected_data" ]]; then
+        echo "Error: restored records differ from original data for $version" >&2
+        diff -u <(printf '%s\n' "$expected_data") <(printf '%s\n' "$restored_data") || true
+        exit 1
+    fi
     
     # Clear query log before test query
     docker exec manticore bash -c "> /var/log/manticore/query.log" 2>/dev/null || true

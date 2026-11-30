@@ -405,7 +405,7 @@ To apply changed full-text settings to existing documents, see [Reindexing exist
 
 When piping a dump directly into `mysql` to reindex the same table, `--skip-lock-tables` is required. It is normally not required when exporting to a file and replaying it after `mysqldump` exits.
 
-MariaDB 13.1 sends `LOCK TABLES ... READ LOCAL`. If an older Manticore version rejects this syntax, use `mariadb-dump --skip-lock-tables -h0 -P9306 manticore > manticore_backup.sql` even when exporting to a file. Without table locks, make sure the tables are not changed while the dump is running.
+MariaDB 13.1 sends `LOCK TABLES ... READ LOCAL` and `SELECT SQL_NO_CACHE` directly. Use a Manticore version that supports both forms. For dumps intended for restoration in Manticore, add `--compatible=no_key_options`: this keeps MariaDB-specific `SET` and `ALTER TABLE ... KEYS` statements in versioned comments while preserving read locks.
 
 <!-- example mysqldump_restore -->
 ### Restore
