@@ -84,7 +84,24 @@ for version in "${versions[@]}"; do
     sleep 5
 
     # Executing dump
-    docker exec db-test $dump_command --skip-ssl-verify-server-cert --skip-no-autocommit -hmanticore -P9306 manticore t > dump.sql 2> >(grep -E -v "Warning: column statistics|Warning: version string returned by server is incorrect." >&2)
+    # MariaDB 13.1 sends READ LOCAL instead of READ with a versioned SQL comment.
+    # On releases that reject this syntax, retry only for this specific error.
+    dump_args=(--skip-ssl-verify-server-cert --skip-no-autocommit -hmanticore -P9306)
+    if [[ "$version" == "mariadb:13.1" || "$version" == "mariadb:latest" ]]; then
+        if docker exec db-test "$dump_command" "${dump_args[@]}" manticore t > dump.sql 2> dump.err; then
+            grep -E -v "Warning: column statistics|Warning: version string returned by server is incorrect." dump.err >&2 || true
+            echo "Default dump succeeded"
+        elif grep -Fq 'Got error: 1064:' dump.err && grep -Fq 'LOCK TABLES `t` READ LOCAL' dump.err && grep -Fq 'when doing LOCK TABLES' dump.err; then
+            echo "Default dump rejected READ LOCAL; retrying with --skip-lock-tables"
+            docker exec db-test "$dump_command" "${dump_args[@]}" --skip-lock-tables manticore t > dump.sql 2> >(grep -E -v "Warning: column statistics|Warning: version string returned by server is incorrect." >&2)
+        else
+            cat dump.err >&2
+            exit 1
+        fi
+        rm -f dump.err
+    else
+        docker exec db-test "$dump_command" "${dump_args[@]}" manticore t > dump.sql 2> >(grep -E -v "Warning: column statistics|Warning: version string returned by server is incorrect." >&2)
+    fi
     docker exec manticore mysql -h0 -P9306 -e "DROP TABLE t;"
 
     # Restore dump
